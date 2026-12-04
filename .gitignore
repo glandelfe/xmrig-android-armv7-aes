@@ -1,0 +1,8 @@
+# Build outputs and downloaded dependencies
+xmrig/lib-builder/build/
+*.log
+*.tmp
+# Local miner configuration / credentials
+config.json
+xmrig.json
+*.conf

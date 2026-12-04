@@ -1,0 +1,86 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 4b36a8d..1a0eba7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -179,7 +179,7 @@ else()
+         )
+ 
+     if (XMRIG_OS_ANDROID)
+-        set(EXTRA_LIBS pthread rt dl log)
++        set(EXTRA_LIBS dl)
+     elseif (XMRIG_OS_LINUX)
+         list(APPEND SOURCES_OS
+             src/crypto/common/LinuxMemory.h
+diff --git a/cmake/flags.cmake b/cmake/flags.cmake
+index a36d182..95337fe 100644
+--- a/cmake/flags.cmake
++++ b/cmake/flags.cmake
+@@ -79,8 +79,8 @@ elseif (CMAKE_CXX_COMPILER_ID MATCHES Clang)
+         set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${ARM8_CXX_FLAGS}")
+         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${ARM8_CXX_FLAGS}")
+     elseif (ARM_TARGET EQUAL 7)
+-        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -mfpu=neon -march=${CMAKE_SYSTEM_PROCESSOR}")
+-        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mfpu=neon -march=${CMAKE_SYSTEM_PROCESSOR}")
++        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -march=armv8-a+crypto")
++        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -march=armv8-a+crypto")
+     elseif (XMRIG_RISCV)
+         set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -march=${RVARCH}")
+         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -march=${RVARCH}")
+diff --git a/src/backend/cpu/platform/BasicCpuInfo_arm_unix.cpp b/src/backend/cpu/platform/BasicCpuInfo_arm_unix.cpp
+index d480e7c..cfd9e03 100644
+--- a/src/backend/cpu/platform/BasicCpuInfo_arm_unix.cpp
++++ b/src/backend/cpu/platform/BasicCpuInfo_arm_unix.cpp
+@@ -53,7 +53,17 @@ void xmrig::BasicCpuInfo::init_arm()
+     uint64_t isar0 = READ_SPECIALREG(id_aa64isar0_el1);
+     m_flags.set(FLAG_AES, ID_AA64ISAR0_AES_VAL(isar0) >= ID_AA64ISAR0_AES_BASE);
+ #   else
++#       if defined(__arm__)
++#           ifndef AT_HWCAP2
++#               define AT_HWCAP2 26
++#           endif
++#           ifndef HWCAP2_AES
++#               define HWCAP2_AES (1UL << 0)
++#           endif
++    m_flags.set(FLAG_AES, getauxval(AT_HWCAP2) & HWCAP2_AES);
++#       else
+     m_flags.set(FLAG_AES, getauxval(AT_HWCAP) & HWCAP_AES);
++#       endif
+ #   endif
+ #   endif
+ 
+diff --git a/src/crypto/randomx/intrin_portable.h b/src/crypto/randomx/intrin_portable.h
+index fbf01e3..054a4ee 100644
+--- a/src/crypto/randomx/intrin_portable.h
++++ b/src/crypto/randomx/intrin_portable.h
+@@ -552,6 +552,31 @@ typedef union {
+ 	uint8_t u8[16];
+ } rx_vec_i128;
+ 
++#if defined(__arm__) && defined(__ARM_FEATURE_CRYPTO)
++#include <arm_neon.h>
++#define HAVE_AES
++
++FORCE_INLINE rx_vec_i128 rx_aesenc_vec_i128(rx_vec_i128 a, rx_vec_i128 key) {
++    const uint8x16_t zero = vdupq_n_u8(0);
++    uint8x16_t x = vaeseq_u8(vld1q_u8(a.u8), zero);
++    x = vaesmcq_u8(x);
++    x = veorq_u8(x, vld1q_u8(key.u8));
++    rx_vec_i128 out;
++    vst1q_u8(out.u8, x);
++    return out;
++}
++
++FORCE_INLINE rx_vec_i128 rx_aesdec_vec_i128(rx_vec_i128 a, rx_vec_i128 key) {
++    const uint8x16_t zero = vdupq_n_u8(0);
++    uint8x16_t x = vaesdq_u8(vld1q_u8(a.u8), zero);
++    x = vaesimcq_u8(x);
++    x = veorq_u8(x, vld1q_u8(key.u8));
++    rx_vec_i128 out;
++    vst1q_u8(out.u8, x);
++    return out;
++}
++#endif
++
+ typedef union {
+ 	struct {
+ 		double lo;
